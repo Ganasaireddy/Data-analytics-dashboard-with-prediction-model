@@ -1,0 +1,66 @@
+import pandas as pd
+import numpy as np
+import plotly.express as px
+from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, r2_score
+
+rng_seed = 42
+random_gen = np.random.default_rng(rng_seed)
+row_count = 1800
+ratings_list = np.array(['G', 'PG', 'PG-13', 'R', 'NC-17'])
+genres_list = np.array(['Action', 'Comedy', 'Drama', 'Adventure', 'Animation', 'Horror', 'Crime', 'Romance', 'Sci-Fi', 'Fantasy'])
+companies_list = np.array(['Warner Bros', 'Disney', 'Universal', 'Paramount', 'Sony', 'Netflix', 'Lionsgate', 'MGM', 'Pixar', '20th Century'])
+countries_list = np.array(['USA', 'UK', 'Canada', 'India', 'France', 'Germany', 'Australia'])
+rows_data = []
+for idx_num in range(row_count):
+    year_val = int(random_gen.integers(1985, 2025))
+    runtime_val = int(np.clip(random_gen.normal(112, 18), 75, 185))
+    budget_val = float(np.exp(random_gen.normal(3.6, 0.8)) * 1e6)
+    votes_val = int(np.exp(random_gen.normal(10.8, 0.9)))
+    genre_val = random_gen.choice(genres_list)
+    rating_val = random_gen.choice(ratings_list, p=[0.05, 0.18, 0.34, 0.40, 0.03])
+    company_val = random_gen.choice(companies_list)
+    country_val = random_gen.choice(countries_list)
+    genre_effect = {'Action': 0.6, 'Comedy': 0.2, 'Drama': 0.1, 'Adventure': 0.45, 'Animation': 0.35, 'Horror': -0.1, 'Crime': 0.15, 'Romance': -0.05, 'Sci-Fi': 0.5, 'Fantasy': 0.3}[genre_val]
+    rating_effect = {'G': 0.15, 'PG': 0.2, 'PG-13': 0.35, 'R': 0.05, 'NC-17': -0.25}[rating_val]
+    score_val = float(np.clip(4.3 + 0.000000018 * budget_val + 0.0000016 * runtime_val + genre_effect + rating_effect + random_gen.normal(0, 0.75), 1.5, 9.4))
+    gross_val = float(max(1e6, budget_val * random_gen.uniform(0.55, 4.2) + votes_val * random_gen.uniform(4, 18) + score_val * 1.2e7 + (year_val - 1985) * 2.1e5))
+    rows_data.append({'name': 'Movie ' + str(idx_num + 1), 'rating': rating_val, 'genre': genre_val, 'year': year_val, 'released': str(year_val) + '-07-01', 'score': round(score_val, 1), 'votes': votes_val, 'director': 'Director ' + str(int(random_gen.integers(1, 300))), 'writer': 'Writer ' + str(int(random_gen.integers(1, 450))), 'star': 'Star ' + str(int(random_gen.integers(1, 350))), 'country': country_val, 'budget': round(budget_val, 0), 'gross': round(gross_val, 0), 'company': company_val, 'runtime': runtime_val})
+movies_df = pd.DataFrame(rows_data)
+for col_name in ['rating', 'genre', 'score', 'votes', 'budget', 'gross', 'runtime', 'company']:
+    missing_idx = movies_df.sample(frac=0.03, random_state=rng_seed + len(col_name)).index
+    movies_df.loc[missing_idx, col_name] = np.nan
+movies_df = pd.concat([movies_df, movies_df.sample(25, random_state=rng_seed)], ignore_index=True)
+movies_df = movies_df.drop_duplicates().copy()
+movies_df['released'] = pd.to_datetime(movies_df['released'], errors='coerce')
+movies_df['release_month'] = movies_df['released'].dt.month
+for col_name in ['year', 'score', 'votes', 'budget', 'gross', 'runtime', 'release_month']:
+    movies_df[col_name] = pd.to_numeric(movies_df[col_name], errors='coerce')
+movies_df['profit'] = movies_df['gross'] - movies_df['budget']
+movies_df['roi'] = movies_df['profit'] / movies_df['budget']
+movies_df['roi'] = movies_df['roi'].replace([np.inf, -np.inf], np.nan)
+feature_cols = ['rating', 'genre', 'year', 'score', 'votes', 'country', 'budget', 'company', 'runtime', 'release_month']
+X_vals = movies_df[feature_cols]
+y_vals = pd.to_numeric(movies_df['gross'], errors='coerce')
+valid_idx = y_vals.notna()
+X_vals = X_vals[valid_idx]
+y_vals = y_vals[valid_idx]
+preprocess = ColumnTransformer([
+    ('num', SimpleImputer(strategy='median'), ['year', 'score', 'votes', 'budget', 'runtime', 'release_month']),
+    ('cat', Pipeline([('imputer', SimpleImputer(strategy='most_frequent')), ('onehot', OneHotEncoder(handle_unknown='ignore'))]), ['rating', 'genre', 'country', 'company'])
+])
+model_pipe = Pipeline([
+    ('prep', preprocess),
+    ('model', RandomForestRegressor(n_estimators=250, max_depth=14, min_samples_leaf=3, random_state=42, n_jobs=-1))
+])
+X_train, X_test, y_train, y_test = train_test_split(X_vals, y_vals, test_size=0.2, random_state=42)
+model_pipe.fit(X_train, y_train)
+y_pred = model_pipe.predict(X_test)
+print(movies_df.head())
+print(round(mean_absolute_error(y_test, y_pred), 2))
+print(round(r2_score(y_test, y_pred), 4))
